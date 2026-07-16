@@ -62,14 +62,6 @@ func (c *gitHubClient) scopePath(s Scope) string {
 	}
 }
 
-func (c *gitHubClient) listHooks(s Scope) ([]hook, error) {
-	var hooks []hook
-	if err := c.rest.Get(c.scopePath(s), &hooks); err != nil {
-		return nil, fmt.Errorf("listing hooks for %s %s: %w", s.Kind, s.Name, err)
-	}
-	return hooks, nil
-}
-
 func (c *gitHubClient) CreateHook(s Scope, events []string, secret string) (hook, error) {
 	req := createHookRequest{
 		Name:   "cli",

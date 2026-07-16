@@ -102,6 +102,7 @@ func (r *websocketReader) runOnce(ctx context.Context) error {
 		r.onEvent(Event{
 			Type:    eventType,
 			Scope:   r.scope,
+			Header:  ev.Header.Clone(),
 			Payload: ev.Body,
 		})
 

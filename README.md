@@ -4,17 +4,19 @@ A daemon that subscribes to GitHub dev webhooks and brokers events to local subs
 
 ## Overview
 
-`gh-webhook-broker` is a multicall binary with three modes:
+`gh-webhook-broker` is a multicall binary with four modes:
 
 - **`gh-webhook-broker daemon`** — Runs the broker daemon. Creates GitHub dev webhooks on demand, maintains websocket connections to receive events, and fans them out to connected subscribers.
 - **`gh-webhook-wait`** — Connects to the broker, subscribes to specific events, and exits when a matching event arrives.
 - **`gh-webhook-subscribe`** — Connects to the broker, subscribes to specific event types, and streams matching events to stdout.
+- **`gh-webhook-forward`** — Connects to the broker and forwards matching events as HTTP webhook requests to a local service.
 
-The binary uses argv[0] dispatch: symlink or rename it to `gh-webhook-wait` or `gh-webhook-subscribe` to invoke those modes directly. On systems where symlinks aren't available (e.g. Windows), the same functionality is available via subcommands:
+The binary uses argv[0] dispatch: symlink or rename it to `gh-webhook-wait`, `gh-webhook-subscribe`, or `gh-webhook-forward` to invoke those modes directly. On systems where symlinks aren't available (e.g. Windows), the same functionality is available via subcommands:
 
 ```fish
 gh-webhook-broker wait --event=push --repo=cedws/gh-webhook-broker
 gh-webhook-broker subscribe --event=push --repo=cedws/gh-webhook-broker
+gh-webhook-broker forward --event=push --repo=cedws/gh-webhook-broker --url=http://localhost:8080/webhooks
 ```
 
 ## Prerequisites
@@ -69,15 +71,33 @@ Connect to a remote broker over TCP:
 gh-webhook-subscribe --addr tcp://127.0.0.1:8080 --repo=cedws/iapc --event=push
 ```
 
+### Forward events to a webhook receiver
+
+Forward matching events to a service that expects GitHub webhook requests:
+
+```fish
+gh-webhook-forward --repo=cedws/iapc --event=push \
+  --url=http://localhost:8080/webhooks
+```
+
+The forwarder sends an HTTP `POST` with the original JSON body and GitHub webhook headers, including `X-GitHub-Event`, `X-GitHub-Delivery`, and `X-Hub-Signature-256` when a secret is configured. Signature verification remains valid because the payload bytes are not changed. Start the daemon with the same secret expected by the receiving service:
+
+```fish
+gh-webhook-broker daemon --secret="$GH_WEBHOOK_SECRET"
+```
+
+Forwarding stops and reports an error if the receiver cannot be reached or returns a non-2xx response.
+
 ### Flags
 
 ```
 gh-webhook-broker daemon [--github-host=github.com] [--socket=ADDR] [--secret=SECRET] [--debug]
 gh-webhook-wait      --event=TYPE [--event=...] [--repo=owner/repo] [--org=name] [--match=CEL] [--addr=ADDR]
 gh-webhook-subscribe --event=TYPE [--event=...] [--repo=owner/repo] [--org=name] [--match=CEL] [--addr=ADDR]
+gh-webhook-forward   --event=TYPE --url=URL [--event=...] [--repo=owner/repo] [--org=name] [--match=CEL] [--addr=ADDR]
 ```
 
-`--socket` (daemon) and `--addr` (wait/subscribe) accept `unix:///path/to/sock`, `tcp://host:port`, or a bare path (treated as Unix). Both `--repo` and `--org` are repeatable to subscribe to multiple scopes at once.
+`--socket` (daemon) and `--addr` (wait/subscribe/forward) accept `unix:///path/to/sock`, `tcp://host:port`, or a bare path (treated as Unix). Both `--repo` and `--org` are repeatable to subscribe to multiple scopes at once.
 
 ### CEL matching
 
@@ -111,6 +131,8 @@ Examples:
 
 `gh-webhook-wait` exits silently on the first match.
 
+`gh-webhook-forward` sends each matching event to its configured URL as a GitHub-style webhook request and does not write event payloads to stdout.
+
 ## How it works
 
 The broker manages GitHub dev webhooks (the same mechanism used by `gh webhook forward`). Dev webhooks provide a websocket URL alongside the standard webhook; GitHub streams events over the websocket without requiring a publicly reachable server.
@@ -119,7 +141,7 @@ When a subscriber connects to the broker:
 
 1. The broker computes the union of event types needed across all active subscribers for that repo/org.
 2. If no dev webhook exists, one is created with the desired events and activated.
-3. If a dev webhook already exists, it's adopted and patched with the updated event set.
-4. Events arriving over the websocket are evaluated against each subscriber's CEL filter and delivered as newline-delimited JSON.
+3. As subscribers change, the broker patches its dev webhook with the updated event set.
+4. Events arriving over the websocket are evaluated against each subscriber's CEL filter and delivered as newline-delimited JSON or forwarded as HTTP webhook requests.
 
 When the last subscriber for a scope disconnects, the broker deletes the dev webhook.

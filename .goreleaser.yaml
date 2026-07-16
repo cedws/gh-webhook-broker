@@ -70,6 +70,7 @@ homebrew_casks:
     custom_block: |
       binary "gh-webhook-broker", target: "gh-webhook-wait"
       binary "gh-webhook-broker", target: "gh-webhook-subscribe"
+      binary "gh-webhook-broker", target: "gh-webhook-forward"
     hooks:
       post:
         install: |

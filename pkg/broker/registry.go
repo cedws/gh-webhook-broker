@@ -22,7 +22,6 @@ type managedHook struct {
 	mu        sync.Mutex
 	desired   map[string]struct{}
 	activated bool
-	owned     bool
 }
 
 type githubHooksClient interface {
@@ -64,7 +63,7 @@ func (r *registry) addSubscriber(ctx context.Context, sub *subscriber) error {
 		r.subsMu.Lock()
 		delete(r.subs, sub)
 		r.subsMu.Unlock()
-		return err
+		return errors.Join(err, r.reconcileAll(context.Background(), sub.scopesFor()))
 	}
 
 	return nil
@@ -79,12 +78,13 @@ func (r *registry) removeSubscriber(ctx context.Context, sub *subscriber) error 
 }
 
 func (r *registry) reconcileAll(ctx context.Context, scopes []Scope) error {
+	var errs []error
 	for i := range scopes {
 		if err := r.reconcile(ctx, &scopes[i]); err != nil {
-			return err
+			errs = append(errs, err)
 		}
 	}
-	return nil
+	return errors.Join(errs...)
 }
 
 func (r *registry) subscribersFor(scope *Scope) []*subscriber {
@@ -161,7 +161,6 @@ func (r *registry) reconcile(ctx context.Context, scope *Scope) error {
 			hook:    hook,
 			log:     r.log.With("scope", *scope),
 			desired: desired,
-			owned:   true,
 		}
 		r.hooks[*scope] = mh
 
@@ -222,10 +221,6 @@ func (r *registry) teardown(mh *managedHook) error {
 		mh.cancel()
 	}
 
-	if !mh.owned {
-		return nil
-	}
-
 	if err := r.gh.DeleteHook(mh.scope, mh.hook.ID); err != nil {
 		if isNotFound(err) {
 			r.log.Debug("webhook already removed by github", "scope", mh.scope, "id", mh.hook.ID)
@@ -254,10 +249,6 @@ func (r *registry) Shutdown() error {
 		g.Go(func() error {
 			if mh.cancel != nil {
 				mh.cancel()
-			}
-
-			if !mh.owned {
-				return nil
 			}
 
 			if err := r.gh.DeleteHook(mh.scope, mh.hook.ID); err != nil {

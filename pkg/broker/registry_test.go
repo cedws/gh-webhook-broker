@@ -69,6 +69,42 @@ func TestAddSubscriber_RollsBackOnReconcileError(t *testing.T) {
 	assert.Equal(t, 0, len(registry.subs))
 }
 
+func TestAddSubscriber_CleansUpPreviouslyReconciledScopes(t *testing.T) {
+	good := RepoScope("cedws", "good")
+	bad := RepoScope("cedws", "bad")
+	var deleted []Scope
+
+	registry := newRegistry(fakeGitHubClient{
+		createHook: func(scope Scope, events []string, secret string) (hook, error) {
+			if scope == bad {
+				return hook{}, errors.New("boom")
+			}
+			return hook{ID: 42, Events: events}, nil
+		},
+		activate: func(scope Scope, id int) (hook, error) {
+			return hook{ID: id, Active: true, Events: []string{"push"}}, nil
+		},
+		deleteHook: func(scope Scope, id int) error {
+			deleted = append(deleted, scope)
+			return nil
+		},
+	}, "", testLogger())
+
+	sub, err := newSubscriber(SubscribeRequest{
+		Events: []string{"push"},
+		Scopes: []Scope{good, bad},
+	}, io.Discard, testLogger())
+	assert.NoError(t, err)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	err = registry.addSubscriber(ctx, sub)
+	assert.Error(t, err)
+	assert.Equal(t, []Scope{good}, deleted)
+	assert.Equal(t, 0, len(registry.hooks))
+	assert.Equal(t, 0, len(registry.subs))
+}
+
 func TestCreateHook_UsesActivatedHook(t *testing.T) {
 	registry := newRegistry(fakeGitHubClient{
 		createHook: func(scope Scope, events []string, secret string) (hook, error) {

@@ -166,13 +166,11 @@ func (s *ipcServer) handleConn(ctx context.Context, conn net.Conn) {
 	}
 
 	defer func() {
+		sub.close()
 		_ = s.registry.removeSubscriber(context.Background(), sub)
 	}()
 
-	go func() {
-		<-ctx.Done()
-		_ = conn.Close()
-	}()
+	go sub.run(ctx)
 
 	_, _ = io.Copy(io.Discard, conn)
 }

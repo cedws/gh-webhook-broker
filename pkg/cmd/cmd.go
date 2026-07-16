@@ -1,14 +1,19 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/alecthomas/kong"
 	"go.cedwards.xyz/gh-webhook-broker/pkg/broker"
@@ -21,6 +26,7 @@ const (
 	daemonMode    mode = "daemon"
 	waitMode      mode = "wait"
 	subscribeMode mode = "subscribe"
+	forwardMode   mode = "forward"
 )
 
 type cli struct {
@@ -29,6 +35,7 @@ type cli struct {
 	Daemon    daemonCmd    `cmd:"" name:"daemon" help:"Run the broker daemon."`
 	Wait      waitCmd      `cmd:"" name:"wait" help:"Connect to the broker and exit on first matching event."`
 	Subscribe subscribeCmd `cmd:"" name:"subscribe" help:"Connect to the broker and stream matching events to stdout."`
+	Forward   forwardCmd   `cmd:"" name:"forward" help:"Connect to the broker and forward matching events to a webhook URL."`
 	Version   versionCmd   `cmd:"" name:"version" help:"Print the broker version."`
 }
 
@@ -54,7 +61,20 @@ type subscribeCmd struct {
 	Addr   string   `name:"addr" short:"a" help:"Broker address. Unix socket path (default) or tcp://host:port."`
 }
 
+type forwardCmd struct {
+	Events []string `name:"event" short:"E" required:"" help:"GitHub event types to forward (repeatable). Use '*' for all events."`
+	Repo   []string `name:"repo" short:"R" help:"Restrict to a repo (owner/repo). Repeatable."`
+	Org    []string `name:"org" short:"O" help:"Restrict to an org. Repeatable."`
+	Match  string   `name:"match" short:"M" help:"CEL expression to filter events."`
+	Addr   string   `name:"addr" short:"a" help:"Broker address. Unix socket path (default) or tcp://host:port."`
+	URL    string   `name:"url" short:"U" required:"" help:"Webhook URL to receive forwarded events."`
+}
+
 type versionCmd struct{}
+
+const forwardRequestTimeout = 10 * time.Second
+
+var forwardHTTPClient = &http.Client{Timeout: forwardRequestTimeout}
 
 func (c *daemonCmd) Run(global *cli) error {
 	ctx, stop := signalCtx()
@@ -77,6 +97,10 @@ func (c *subscribeCmd) Run(global *cli) error {
 	return runClient(c.Addr, c.Repo, c.Org, c.Events, c.Match, clientModeSubscribe)
 }
 
+func (c *forwardCmd) Run(global *cli) error {
+	return runForwardClient(c.Addr, c.Repo, c.Org, c.Events, c.Match, c.URL)
+}
+
 func (c *versionCmd) Run(global *cli) error {
 	fmt.Println(version.String())
 	return nil
@@ -90,27 +114,47 @@ const (
 )
 
 func runClient(addr string, repos, orgs []string, events []string, match string, mode clientMode) error {
-	addr, err := resolveAddr(addr)
-	if err != nil {
-		return err
-	}
-
-	req, err := buildSubscribeRequest(events, match, repos, orgs)
-	if err != nil {
-		return err
-	}
-
-	client, err := broker.DialClient(addr)
+	client, err := subscribeClient(addr, repos, orgs, events, match)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
 
-	if err := client.Subscribe(req); err != nil {
+	return streamEvents(client, mode)
+}
+
+func runForwardClient(addr string, repos, orgs []string, events []string, match, target string) error {
+	client, err := subscribeClient(addr, repos, orgs, events, match)
+	if err != nil {
 		return err
 	}
+	defer client.Close()
 
-	return streamEvents(client, mode)
+	return forwardEvents(client, target, forwardHTTPClient)
+}
+
+func subscribeClient(addr string, repos, orgs []string, events []string, match string) (*broker.Client, error) {
+	addr, err := resolveAddr(addr)
+	if err != nil {
+		return nil, err
+	}
+
+	req, err := buildSubscribeRequest(events, match, repos, orgs)
+	if err != nil {
+		return nil, err
+	}
+
+	client, err := broker.DialClient(addr)
+	if err != nil {
+		return nil, err
+	}
+
+	if err := client.Subscribe(req); err != nil {
+		_ = client.Close()
+		return nil, err
+	}
+
+	return client, nil
 }
 
 func resolveAddr(addr string) (string, error) {
@@ -164,7 +208,15 @@ func streamEvents(client *broker.Client, mode clientMode) error {
 			return nil
 		}
 
-		data, err := json.Marshal(ev)
+		data, err := json.Marshal(struct {
+			Type    string          `json:"type"`
+			Scope   broker.Scope    `json:"scope"`
+			Payload json.RawMessage `json:"payload"`
+		}{
+			Type:    ev.Type,
+			Scope:   ev.Scope,
+			Payload: ev.Payload,
+		})
 		if err != nil {
 			return fmt.Errorf("marshalling event: %w", err)
 		}
@@ -179,6 +231,57 @@ func streamEvents(client *broker.Client, mode clientMode) error {
 	}
 }
 
+func forwardEvents(client *broker.Client, target string, httpClient *http.Client) error {
+	ctx, stop := signalCtx()
+	defer stop()
+
+	for {
+		ev, err := client.NextEvent(ctx)
+		if err != nil {
+			return err
+		}
+
+		if err := forwardEvent(ctx, httpClient, target, ev); err != nil {
+			return err
+		}
+	}
+}
+
+func forwardEvent(ctx context.Context, client *http.Client, target string, ev *broker.Event) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(ev.Payload))
+	if err != nil {
+		return fmt.Errorf("creating forwarded webhook request: %w", err)
+	}
+
+	req.Header = make(http.Header, len(ev.Header))
+	for key, values := range ev.Header {
+		req.Header[key] = slices.Clone(values)
+	}
+	if req.Header.Get("X-GitHub-Event") == "" {
+		req.Header.Set("X-GitHub-Event", ev.Type)
+	}
+	if req.Header.Get("Content-Type") == "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+
+	resp, err := client.Do(req)
+	if err != nil {
+		return fmt.Errorf("forwarding %s event: %w", ev.Type, err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode < http.StatusOK || resp.StatusCode >= http.StatusMultipleChoices {
+		body, _ := io.ReadAll(io.LimitReader(resp.Body, 4*1024))
+		if len(body) == 0 {
+			return fmt.Errorf("forwarding %s event: server returned %s", ev.Type, resp.Status)
+		}
+		return fmt.Errorf("forwarding %s event: server returned %s: %s", ev.Type, resp.Status, strings.TrimSpace(string(body)))
+	}
+
+	_, err = io.Copy(io.Discard, resp.Body)
+	return err
+}
+
 func Execute() {
 	var c cli
 
@@ -188,10 +291,12 @@ func Execute() {
 		mode = waitMode
 	case "gh-webhook-subscribe":
 		mode = subscribeMode
+	case "gh-webhook-forward":
+		mode = forwardMode
 	}
 
 	args := os.Args[1:]
-	if mode == waitMode || mode == subscribeMode {
+	if mode == waitMode || mode == subscribeMode || mode == forwardMode {
 		args = append([]string{string(mode)}, args...)
 	}
 

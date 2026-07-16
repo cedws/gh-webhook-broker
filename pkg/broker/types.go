@@ -3,6 +3,7 @@ package broker
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 )
 
 type Scope struct {
@@ -35,6 +36,7 @@ func OrgScope(org string) Scope {
 type Event struct {
 	Type    string          `json:"type"`
 	Scope   Scope           `json:"scope"`
+	Header  http.Header     `json:"header,omitempty"`
 	Payload json.RawMessage `json:"payload"`
 }
 

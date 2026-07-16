@@ -1,4 +1,5 @@
 /gh-webhook-broker
 /gh-webhook-wait
 /gh-webhook-subscribe
+/gh-webhook-forward
 /dist

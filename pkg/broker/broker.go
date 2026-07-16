@@ -86,6 +86,9 @@ func startServers(addrs []string, registry *registry, log *slog.Logger) ([]*ipcS
 	for _, addr := range addrs {
 		s, err := newServer(addr, registry, log)
 		if err != nil {
+			for _, started := range servers {
+				_ = started.close()
+			}
 			return nil, fmt.Errorf("listener %s: %w", addr, err)
 		}
 		servers = append(servers, s)
