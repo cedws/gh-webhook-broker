@@ -1,0 +1,4 @@
+interface:
+  display_name: "GitHub Webhook Broker"
+  short_description: "Use local GitHub development webhooks"
+  default_prompt: "Use $gh-webhook-broker to wait for a matching GitHub webhook event."
