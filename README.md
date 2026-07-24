@@ -80,11 +80,16 @@ gh-webhook-forward --repo=cedws/iapc --event=push \
   --url=http://localhost:8080/webhooks
 ```
 
-The forwarder sends an HTTP `POST` with the original JSON body and GitHub webhook headers, including `X-GitHub-Event`, `X-GitHub-Delivery`, and `X-Hub-Signature-256` when a secret is configured. Signature verification remains valid because the payload bytes are not changed. Start the daemon with the same secret expected by the receiving service:
+The broker verifies `X-Hub-Signature-256` before dispatching an event when a secret is configured. The wait, subscribe, and forward clients also verify the signature before consuming an event. Set `GH_WEBHOOK_SECRET` for the daemon and clients, or pass the same `--secret` value to each process:
 
 ```fish
-gh-webhook-broker daemon --secret="$GH_WEBHOOK_SECRET"
+set -x GH_WEBHOOK_SECRET (openssl rand -hex 32)
+gh-webhook-broker daemon
+gh-webhook-forward --repo=cedws/iapc --event=push \
+  --url=http://localhost:8080/webhooks
 ```
+
+The forwarder sends an HTTP `POST` with the original JSON body and GitHub webhook headers, including `X-GitHub-Event`, `X-GitHub-Delivery`, and `X-Hub-Signature-256`. Signature verification remains valid for the receiving service because the payload bytes are not changed.
 
 Forwarding stops and reports an error if the receiver cannot be reached or returns a non-2xx response.
 
@@ -92,9 +97,9 @@ Forwarding stops and reports an error if the receiver cannot be reached or retur
 
 ```
 gh-webhook-broker daemon [--github-host=github.com] [--socket=ADDR] [--secret=SECRET] [--debug]
-gh-webhook-wait      --event=TYPE [--event=...] [--repo=owner/repo] [--org=name] [--match=CEL] [--addr=ADDR]
-gh-webhook-subscribe --event=TYPE [--event=...] [--repo=owner/repo] [--org=name] [--match=CEL] [--addr=ADDR]
-gh-webhook-forward   --event=TYPE --url=URL [--event=...] [--repo=owner/repo] [--org=name] [--match=CEL] [--addr=ADDR]
+gh-webhook-wait      --event=TYPE [--event=...] [--repo=owner/repo] [--org=name] [--match=CEL] [--addr=ADDR] [--secret=SECRET]
+gh-webhook-subscribe --event=TYPE [--event=...] [--repo=owner/repo] [--org=name] [--match=CEL] [--addr=ADDR] [--secret=SECRET]
+gh-webhook-forward   --event=TYPE --url=URL [--event=...] [--repo=owner/repo] [--org=name] [--match=CEL] [--addr=ADDR] [--secret=SECRET]
 ```
 
 `--socket` (daemon) and `--addr` (wait/subscribe/forward) accept `unix:///path/to/sock`, `tcp://host:port`, or a bare path (treated as Unix). Both `--repo` and `--org` are repeatable to subscribe to multiple scopes at once.

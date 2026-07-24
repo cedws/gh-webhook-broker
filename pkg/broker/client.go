@@ -87,7 +87,11 @@ func (c *Client) readEvent() readResult {
 		return readResult{nil, fmt.Errorf("%s", msg.Error)}
 	}
 
-	return readResult{msg.Event, nil}
+	if msg.Event == nil {
+		return readResult{nil, fmt.Errorf("broker message does not contain an event")}
+	}
+
+	return readResult{msg.Event.decode(), nil}
 }
 
 func (c *Client) Close() error {

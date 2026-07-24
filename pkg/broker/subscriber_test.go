@@ -1,7 +1,9 @@
 package broker
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"sync"
@@ -51,4 +53,21 @@ func TestSubscriberDisconnectsWhenQueueIsFull(t *testing.T) {
 	default:
 		t.Fatal("writer was not closed")
 	}
+}
+
+func TestSubscriberPreservesPayloadBytes(t *testing.T) {
+	sub, err := newSubscriber(SubscribeRequest{Events: []string{"push"}}, io.Discard, testLogger())
+	assert.NoError(t, err)
+
+	payload := []byte("{\n  \"ref\": \"refs/heads/main\"\n}")
+	event := Event{
+		Type:    "push",
+		Payload: payload,
+	}
+	assert.NoError(t, sub.deliver(event))
+
+	data := <-sub.queue
+	var delivered message
+	assert.NoError(t, json.NewDecoder(bytes.NewReader(data)).Decode(&delivered))
+	assert.Equal(t, payload, []byte(delivered.Event.decode().Payload))
 }

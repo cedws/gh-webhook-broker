@@ -2,6 +2,10 @@ package cmd
 
 import (
 	"context"
+	"crypto/hmac"
+	"crypto/sha256"
+	"encoding/hex"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +14,15 @@ import (
 	"github.com/alecthomas/assert/v2"
 	"go.cedwards.xyz/gh-webhook-broker/pkg/broker"
 )
+
+type fakeEventClient struct {
+	event *broker.Event
+	err   error
+}
+
+func (c fakeEventClient) NextEvent(context.Context) (*broker.Event, error) {
+	return c.event, c.err
+}
 
 func TestBuildSubscribeRequest_MultipleReposAndOrgs(t *testing.T) {
 	req, err := buildSubscribeRequest([]string{"push"}, "", []string{"cedws/test", "cedws/iapc"}, []string{"acme"})
@@ -62,6 +75,52 @@ func TestForwardClientHasTimeout(t *testing.T) {
 	assert.Equal(t, forwardRequestTimeout, forwardHTTPClient.Timeout)
 }
 
+func TestWaitClientValidatesSignature(t *testing.T) {
+	payload := []byte(`{"action":"opened"}`)
+	client := fakeEventClient{event: &broker.Event{
+		Type:    "issues",
+		Header:  http.Header{"X-Hub-Signature-256": {signatureForTest(payload, "secret")}},
+		Payload: payload,
+	}}
+
+	assert.NoError(t, streamEvents(client, "secret", clientModeWait))
+}
+
+func TestWaitClientRejectsInvalidSignature(t *testing.T) {
+	client := fakeEventClient{event: &broker.Event{
+		Type:    "issues",
+		Header:  http.Header{"X-Hub-Signature-256": {"sha256=invalid"}},
+		Payload: []byte(`{"action":"opened"}`),
+	}}
+
+	assert.Error(t, streamEvents(client, "secret", clientModeWait))
+}
+
+func TestForwardClientRejectsInvalidSignatureBeforeForwarding(t *testing.T) {
+	forwarded := false
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		forwarded = true
+	}))
+	defer server.Close()
+
+	client := fakeEventClient{event: &broker.Event{
+		Type:    "issues",
+		Header:  http.Header{"X-Hub-Signature-256": {"sha256=invalid"}},
+		Payload: []byte(`{"action":"opened"}`),
+	}}
+
+	assert.Error(t, forwardEvents(client, server.URL, "secret", server.Client()))
+	assert.False(t, forwarded)
+}
+
+func TestStreamEventsReturnsClientError(t *testing.T) {
+	expected := errors.New("done")
+	client := fakeEventClient{err: expected}
+
+	err := streamEvents(client, "secret", clientModeWait)
+	assert.True(t, errors.Is(err, expected))
+}
+
 func TestBuildSubscribeRequest_RejectsMalformedRepo(t *testing.T) {
 	_, err := buildSubscribeRequest([]string{"push"}, "", []string{"cedws/gh/webhook-broker"}, nil)
 	assert.Error(t, err)
@@ -75,4 +134,11 @@ func TestBuildSubscribeRequest_RejectsNoScopes(t *testing.T) {
 func TestBuildSubscribeRequest_RejectsMalformedOrg(t *testing.T) {
 	_, err := buildSubscribeRequest([]string{"push"}, "", nil, []string{"acme/platform"})
 	assert.Error(t, err)
+}
+
+func signatureForTest(payload []byte, secret string) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	_, _ = mac.Write(payload)
+
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
 }

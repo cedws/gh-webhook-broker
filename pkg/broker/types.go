@@ -40,6 +40,35 @@ type Event struct {
 	Payload json.RawMessage `json:"payload"`
 }
 
+type wireEvent struct {
+	Type    string      `json:"type"`
+	Scope   Scope       `json:"scope"`
+	Header  http.Header `json:"header,omitempty"`
+	Payload []byte      `json:"payload"`
+}
+
+func newWireEvent(event Event) *wireEvent {
+	return &wireEvent{
+		Type:    event.Type,
+		Scope:   event.Scope,
+		Header:  event.Header,
+		Payload: event.Payload,
+	}
+}
+
+func (event *wireEvent) decode() *Event {
+	if event == nil {
+		return nil
+	}
+
+	return &Event{
+		Type:    event.Type,
+		Scope:   event.Scope,
+		Header:  event.Header,
+		Payload: event.Payload,
+	}
+}
+
 type SubscribeRequest struct {
 	Events []string `json:"events,omitempty"`
 	Scopes []Scope  `json:"scopes,omitempty"`
@@ -48,6 +77,6 @@ type SubscribeRequest struct {
 
 type message struct {
 	Subscribe *SubscribeRequest `json:"subscribe,omitempty"`
-	Event     *Event            `json:"event,omitempty"`
+	Event     *wireEvent        `json:"event,omitempty"`
 	Error     string            `json:"error,omitempty"`
 }

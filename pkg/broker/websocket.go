@@ -27,15 +27,17 @@ type websocketReader struct {
 	scope   Scope
 	token   string
 	wsURL   string
+	secret  string
 	log     *slog.Logger
 	onEvent func(Event)
 }
 
-func newWebsocketReader(scope Scope, token, wsURL string, log *slog.Logger, onEvent func(Event)) *websocketReader {
+func newWebsocketReader(scope Scope, token, wsURL, secret string, log *slog.Logger, onEvent func(Event)) *websocketReader {
 	return &websocketReader{
 		scope:   scope,
 		token:   token,
 		wsURL:   wsURL,
+		secret:  secret,
 		log:     log,
 		onEvent: onEvent,
 	}
@@ -96,24 +98,37 @@ func (r *websocketReader) runOnce(ctx context.Context) error {
 			return err
 		}
 
-		eventType := sanitise(ev.Header.Get("X-GitHub-Event"))
-		r.log.Debug("received event", "type", eventType, "bytes", len(ev.Body))
-
-		r.onEvent(Event{
-			Type:    eventType,
-			Scope:   r.scope,
-			Header:  ev.Header.Clone(),
-			Payload: ev.Body,
-		})
-
-		ack := httpEventAck{
-			Status: http.StatusOK,
-			Header: make(http.Header),
-			Body:   []byte("OK"),
-		}
+		ack := r.receive(ev)
 		if err := wsjson.Write(ctx, conn, &ack); err != nil {
 			return fmt.Errorf("writing ack: %w", err)
 		}
+	}
+}
+
+func (r *websocketReader) receive(received wsEventReceived) httpEventAck {
+	event := Event{
+		Type:    sanitise(received.Header.Get("X-GitHub-Event")),
+		Scope:   r.scope,
+		Header:  received.Header.Clone(),
+		Payload: received.Body,
+	}
+	r.log.Debug("received event", "type", event.Type, "bytes", len(event.Payload))
+
+	if err := ValidateEventSignature(&event, r.secret); err != nil {
+		r.log.Warn("rejected event", "type", event.Type, "error", err)
+		return eventAck(http.StatusUnauthorized)
+	}
+
+	r.onEvent(event)
+
+	return eventAck(http.StatusOK)
+}
+
+func eventAck(status int) httpEventAck {
+	return httpEventAck{
+		Status: status,
+		Header: make(http.Header),
+		Body:   []byte(http.StatusText(status)),
 	}
 }
 

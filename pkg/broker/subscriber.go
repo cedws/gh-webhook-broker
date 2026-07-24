@@ -79,7 +79,7 @@ func (s *subscriber) deliver(ev Event) error {
 		return nil
 	}
 
-	msg := message{Event: &ev}
+	msg := message{Event: newWireEvent(ev)}
 	data, err := json.Marshal(&msg)
 	if err != nil {
 		return fmt.Errorf("marshalling event: %w", err)

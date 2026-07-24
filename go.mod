@@ -8,6 +8,7 @@ require (
 	github.com/cli/go-gh/v2 v2.13.0
 	github.com/coder/websocket v1.8.15
 	github.com/google/cel-go v0.28.1
+	github.com/google/go-github/v89 v89.0.0
 	golang.org/x/sync v0.21.0
 )
 
@@ -18,6 +19,7 @@ require (
 	github.com/aymanbagabas/go-osc52/v2 v2.0.1 // indirect
 	github.com/cli/safeexec v1.0.0 // indirect
 	github.com/cli/shurcooL-graphql v0.0.4 // indirect
+	github.com/google/go-querystring v1.2.0 // indirect
 	github.com/henvic/httpretty v0.0.6 // indirect
 	github.com/hexops/gotextdiff v1.0.3 // indirect
 	github.com/kr/pretty v0.3.1 // indirect

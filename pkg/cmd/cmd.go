@@ -51,6 +51,7 @@ type waitCmd struct {
 	Org    []string `name:"org" short:"O" help:"Restrict to an org. Repeatable."`
 	Match  string   `name:"match" short:"M" help:"CEL expression to filter events."`
 	Addr   string   `name:"addr" short:"a" help:"Broker address. Unix socket path (default) or tcp://host:port."`
+	Secret string   `name:"secret" short:"S" env:"GH_WEBHOOK_SECRET" help:"Webhook secret used to verify incoming events."`
 }
 
 type subscribeCmd struct {
@@ -59,6 +60,7 @@ type subscribeCmd struct {
 	Org    []string `name:"org" short:"O" help:"Restrict to an org. Repeatable."`
 	Match  string   `name:"match" short:"M" help:"CEL expression to filter events."`
 	Addr   string   `name:"addr" short:"a" help:"Broker address. Unix socket path (default) or tcp://host:port."`
+	Secret string   `name:"secret" short:"S" env:"GH_WEBHOOK_SECRET" help:"Webhook secret used to verify incoming events."`
 }
 
 type forwardCmd struct {
@@ -68,6 +70,7 @@ type forwardCmd struct {
 	Match  string   `name:"match" short:"M" help:"CEL expression to filter events."`
 	Addr   string   `name:"addr" short:"a" help:"Broker address. Unix socket path (default) or tcp://host:port."`
 	URL    string   `name:"url" short:"U" required:"" help:"Webhook URL to receive forwarded events."`
+	Secret string   `name:"secret" short:"S" env:"GH_WEBHOOK_SECRET" help:"Webhook secret used to verify incoming events."`
 }
 
 type versionCmd struct{}
@@ -90,15 +93,15 @@ func (c *daemonCmd) Run(global *cli) error {
 }
 
 func (c *waitCmd) Run(global *cli) error {
-	return runClient(c.Addr, c.Repo, c.Org, c.Events, c.Match, clientModeWait)
+	return runClient(c.Addr, c.Repo, c.Org, c.Events, c.Match, c.Secret, clientModeWait)
 }
 
 func (c *subscribeCmd) Run(global *cli) error {
-	return runClient(c.Addr, c.Repo, c.Org, c.Events, c.Match, clientModeSubscribe)
+	return runClient(c.Addr, c.Repo, c.Org, c.Events, c.Match, c.Secret, clientModeSubscribe)
 }
 
 func (c *forwardCmd) Run(global *cli) error {
-	return runForwardClient(c.Addr, c.Repo, c.Org, c.Events, c.Match, c.URL)
+	return runForwardClient(c.Addr, c.Repo, c.Org, c.Events, c.Match, c.URL, c.Secret)
 }
 
 func (c *versionCmd) Run(global *cli) error {
@@ -113,24 +116,28 @@ const (
 	clientModeSubscribe
 )
 
-func runClient(addr string, repos, orgs []string, events []string, match string, mode clientMode) error {
-	client, err := subscribeClient(addr, repos, orgs, events, match)
-	if err != nil {
-		return err
-	}
-	defer client.Close()
-
-	return streamEvents(client, mode)
+type eventClient interface {
+	NextEvent(context.Context) (*broker.Event, error)
 }
 
-func runForwardClient(addr string, repos, orgs []string, events []string, match, target string) error {
+func runClient(addr string, repos, orgs []string, events []string, match, secret string, mode clientMode) error {
 	client, err := subscribeClient(addr, repos, orgs, events, match)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
 
-	return forwardEvents(client, target, forwardHTTPClient)
+	return streamEvents(client, secret, mode)
+}
+
+func runForwardClient(addr string, repos, orgs []string, events []string, match, target, secret string) error {
+	client, err := subscribeClient(addr, repos, orgs, events, match)
+	if err != nil {
+		return err
+	}
+	defer client.Close()
+
+	return forwardEvents(client, target, secret, forwardHTTPClient)
 }
 
 func subscribeClient(addr string, repos, orgs []string, events []string, match string) (*broker.Client, error) {
@@ -194,13 +201,17 @@ func buildSubscribeRequest(events []string, match string, repos, orgs []string) 
 	return req, nil
 }
 
-func streamEvents(client *broker.Client, mode clientMode) error {
+func streamEvents(client eventClient, secret string, mode clientMode) error {
 	ctx, stop := signalCtx()
 	defer stop()
 
 	for {
 		ev, err := client.NextEvent(ctx)
 		if err != nil {
+			return err
+		}
+
+		if err := broker.ValidateEventSignature(ev, secret); err != nil {
 			return err
 		}
 
@@ -231,13 +242,17 @@ func streamEvents(client *broker.Client, mode clientMode) error {
 	}
 }
 
-func forwardEvents(client *broker.Client, target string, httpClient *http.Client) error {
+func forwardEvents(client eventClient, target, secret string, httpClient *http.Client) error {
 	ctx, stop := signalCtx()
 	defer stop()
 
 	for {
 		ev, err := client.NextEvent(ctx)
 		if err != nil {
+			return err
+		}
+
+		if err := broker.ValidateEventSignature(ev, secret); err != nil {
 			return err
 		}
 

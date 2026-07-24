@@ -266,7 +266,7 @@ func (r *registry) Shutdown() error {
 }
 
 func (mh *managedHook) start(ctx context.Context, r *registry) error {
-	ws := newWebsocketReader(mh.scope, r.gh.token(), mh.hook.WsURL, mh.log, r.dispatch)
+	ws := newWebsocketReader(mh.scope, r.gh.token(), mh.hook.WsURL, r.secret, mh.log, r.dispatch)
 
 	if mh.cancel != nil {
 		mh.cancel()
