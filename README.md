@@ -1,6 +1,9 @@
 # gh-webhook-broker
 
-A daemon that subscribes to GitHub dev webhooks and brokers events to local subscribers.
+A daemon that subscribes to GitHub development webhooks and brokers events to local subscribers without requiring a publicly reachable endpoint.
+
+> [!CAUTION]
+> GitHub development webhooks are intended for local development and testing. Do not rely on them for critical or production workloads.
 
 ## Overview
 
@@ -13,7 +16,7 @@ A daemon that subscribes to GitHub dev webhooks and brokers events to local subs
 
 The binary uses argv[0] dispatch: symlink or rename it to `gh-webhook-wait`, `gh-webhook-subscribe`, or `gh-webhook-forward` to invoke those modes directly. On systems where symlinks aren't available (e.g. Windows), the same functionality is available via subcommands:
 
-```fish
+```bash
 gh-webhook-broker wait --event=push --repo=cedws/gh-webhook-broker
 gh-webhook-broker subscribe --event=push --repo=cedws/gh-webhook-broker
 gh-webhook-broker forward --event=push --repo=cedws/gh-webhook-broker --url=http://localhost:8080/webhooks
@@ -27,13 +30,13 @@ gh-webhook-broker forward --event=push --repo=cedws/gh-webhook-broker --url=http
 
 ### Start the broker
 
-```fish
+```bash
 gh-webhook-broker daemon --debug
 ```
 
 By default the broker listens on a Unix socket at `$XDG_RUNTIME_DIR/gh-webhook-broker.sock`. You can override the listen address with `--socket` (repeatable), accepting `unix:///path/to/sock` or `tcp://host:port`:
 
-```fish
+```bash
 # TCP only
 gh-webhook-broker daemon --socket tcp://127.0.0.1:8080
 
@@ -45,14 +48,14 @@ gh-webhook-broker daemon --socket unix:///tmp/ghwb.sock --socket tcp://127.0.0.1
 
 Block until a pull request is opened on a repo:
 
-```fish
+```bash
 gh-webhook-wait --repo=cedws/iapc --event=pull_request \
   --match 'event.action == "opened" && !event.pull_request.draft'
 ```
 
 Wait for CI to finish on a pull request (check run completes with a conclusion):
 
-```fish
+```bash
 gh-webhook-wait --repo=cedws/iapc --event=check_run \
   --match 'event.action == "completed" && event.check_run.conclusion == "success"'
 ```
@@ -61,13 +64,13 @@ gh-webhook-wait --repo=cedws/iapc --event=check_run \
 
 Stream all push events from an org:
 
-```fish
+```bash
 gh-webhook-subscribe --org=acme-corp --event=push
 ```
 
 Connect to a remote broker over TCP:
 
-```fish
+```bash
 gh-webhook-subscribe --addr tcp://127.0.0.1:8080 --repo=cedws/iapc --event=push
 ```
 
@@ -75,15 +78,15 @@ gh-webhook-subscribe --addr tcp://127.0.0.1:8080 --repo=cedws/iapc --event=push
 
 Forward matching events to a service that expects GitHub webhook requests:
 
-```fish
+```bash
 gh-webhook-forward --repo=cedws/iapc --event=push \
   --url=http://localhost:8080/webhooks
 ```
 
 The broker verifies `X-Hub-Signature-256` before dispatching an event when a secret is configured. The wait, subscribe, and forward clients also verify the signature before consuming an event. Set `GH_WEBHOOK_SECRET` for the daemon and clients, or pass the same `--secret` value to each process:
 
-```fish
-set -x GH_WEBHOOK_SECRET (openssl rand -hex 32)
+```bash
+export GH_WEBHOOK_SECRET="$(openssl rand -hex 32)"
 gh-webhook-broker daemon
 gh-webhook-forward --repo=cedws/iapc --event=push \
   --url=http://localhost:8080/webhooks
@@ -97,7 +100,7 @@ Forwarding stops and reports an error if the receiver cannot be reached or retur
 
 ```
 gh-webhook-broker daemon [--github-host=github.com] [--socket=ADDR] [--secret=SECRET] [--debug]
-gh-webhook-wait      --event=TYPE [--event=...] [--repo=owner/repo] [--org=name] [--match=CEL] [--addr=ADDR] [--secret=SECRET]
+gh-webhook-wait      --event=TYPE [--event=...] [--repo=owner/repo] [--org=name] [--match=CEL] [--addr=ADDR] [--secret=SECRET] [--silent]
 gh-webhook-subscribe --event=TYPE [--event=...] [--repo=owner/repo] [--org=name] [--match=CEL] [--addr=ADDR] [--secret=SECRET]
 gh-webhook-forward   --event=TYPE --url=URL [--event=...] [--repo=owner/repo] [--org=name] [--match=CEL] [--addr=ADDR] [--secret=SECRET]
 ```
@@ -115,7 +118,7 @@ The `--match` flag takes a [CEL](https://cel.dev) expression evaluated against e
 
 Examples:
 
-```fish
+```bash
 # PR opened, not a draft
 --match 'type == "pull_request" && event.action == "opened" && !event.pull_request.draft'
 
@@ -134,7 +137,7 @@ Examples:
 {"type":"push","scope":{"kind":"repo","name":"cedws/iapc"},"payload":{"ref":"refs/heads/main",...}}
 ```
 
-`gh-webhook-wait` exits silently on the first match.
+`gh-webhook-wait` prints the matching event payload and exits. Pass `--silent` or `-s` to exit without output.
 
 `gh-webhook-forward` sends each matching event to its configured URL as a GitHub-style webhook request and does not write event payloads to stdout.
 
