@@ -33,7 +33,7 @@ type cli struct {
 	Debug bool `help:"Enable debug logging."`
 
 	Daemon    daemonCmd    `cmd:"" name:"daemon" help:"Run the broker daemon."`
-	Wait      waitCmd      `cmd:"" name:"wait" help:"Connect to the broker and exit on first matching event."`
+	Wait      waitCmd      `cmd:"" name:"wait" help:"Connect to the broker, print the first matching event payload, and exit."`
 	Subscribe subscribeCmd `cmd:"" name:"subscribe" help:"Connect to the broker and stream matching events to stdout."`
 	Forward   forwardCmd   `cmd:"" name:"forward" help:"Connect to the broker and forward matching events to a webhook URL."`
 	Version   versionCmd   `cmd:"" name:"version" help:"Print the broker version."`
@@ -52,6 +52,7 @@ type waitCmd struct {
 	Match  string   `name:"match" short:"M" help:"CEL expression to filter events."`
 	Addr   string   `name:"addr" short:"a" help:"Broker address. Unix socket path (default) or tcp://host:port."`
 	Secret string   `name:"secret" short:"S" env:"GH_WEBHOOK_SECRET" help:"Webhook secret used to verify incoming events."`
+	Silent bool     `name:"silent" short:"s" help:"Exit without printing the matching event payload."`
 }
 
 type subscribeCmd struct {
@@ -93,11 +94,11 @@ func (c *daemonCmd) Run(global *cli) error {
 }
 
 func (c *waitCmd) Run(global *cli) error {
-	return runClient(c.Addr, c.Repo, c.Org, c.Events, c.Match, c.Secret, clientModeWait)
+	return runClient(c.Addr, c.Repo, c.Org, c.Events, c.Match, c.Secret, clientModeWait, c.Silent)
 }
 
 func (c *subscribeCmd) Run(global *cli) error {
-	return runClient(c.Addr, c.Repo, c.Org, c.Events, c.Match, c.Secret, clientModeSubscribe)
+	return runClient(c.Addr, c.Repo, c.Org, c.Events, c.Match, c.Secret, clientModeSubscribe, false)
 }
 
 func (c *forwardCmd) Run(global *cli) error {
@@ -120,14 +121,14 @@ type eventClient interface {
 	NextEvent(context.Context) (*broker.Event, error)
 }
 
-func runClient(addr string, repos, orgs []string, events []string, match, secret string, mode clientMode) error {
+func runClient(addr string, repos, orgs []string, events []string, match, secret string, mode clientMode, silent bool) error {
 	client, err := subscribeClient(addr, repos, orgs, events, match)
 	if err != nil {
 		return err
 	}
 	defer client.Close()
 
-	return streamEvents(client, secret, mode)
+	return streamEvents(client, secret, mode, silent, os.Stdout)
 }
 
 func runForwardClient(addr string, repos, orgs []string, events []string, match, target, secret string) error {
@@ -201,7 +202,7 @@ func buildSubscribeRequest(events []string, match string, repos, orgs []string) 
 	return req, nil
 }
 
-func streamEvents(client eventClient, secret string, mode clientMode) error {
+func streamEvents(client eventClient, secret string, mode clientMode, silent bool, output io.Writer) error {
 	ctx, stop := signalCtx()
 	defer stop()
 
@@ -216,7 +217,11 @@ func streamEvents(client eventClient, secret string, mode clientMode) error {
 		}
 
 		if mode == clientModeWait {
-			return nil
+			if silent {
+				return nil
+			}
+
+			return writeLine(output, ev.Payload)
 		}
 
 		data, err := json.Marshal(struct {
@@ -232,14 +237,23 @@ func streamEvents(client eventClient, secret string, mode clientMode) error {
 			return fmt.Errorf("marshalling event: %w", err)
 		}
 
-		if _, err := os.Stdout.Write(data); err != nil {
-			return err
-		}
-
-		if _, err := os.Stdout.Write([]byte("\n")); err != nil {
+		if err := writeLine(output, data); err != nil {
 			return err
 		}
 	}
+}
+
+func writeLine(output io.Writer, data []byte) error {
+	if _, err := output.Write(data); err != nil {
+		return err
+	}
+
+	if len(data) > 0 && data[len(data)-1] == '\n' {
+		return nil
+	}
+
+	_, err := output.Write([]byte("\n"))
+	return err
 }
 
 func forwardEvents(client eventClient, target, secret string, httpClient *http.Client) error {

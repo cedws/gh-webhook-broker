@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -83,7 +84,22 @@ func TestWaitClientValidatesSignature(t *testing.T) {
 		Payload: payload,
 	}}
 
-	assert.NoError(t, streamEvents(client, "secret", clientModeWait))
+	var output bytes.Buffer
+	assert.NoError(t, streamEvents(client, "secret", clientModeWait, false, &output))
+	assert.Equal(t, string(payload)+"\n", output.String())
+}
+
+func TestWaitClientSilent(t *testing.T) {
+	payload := []byte(`{"action":"opened"}`)
+	client := fakeEventClient{event: &broker.Event{
+		Type:    "issues",
+		Header:  http.Header{"X-Hub-Signature-256": {signatureForTest(payload, "secret")}},
+		Payload: payload,
+	}}
+
+	var output bytes.Buffer
+	assert.NoError(t, streamEvents(client, "secret", clientModeWait, true, &output))
+	assert.Equal(t, "", output.String())
 }
 
 func TestWaitClientRejectsInvalidSignature(t *testing.T) {
@@ -93,7 +109,7 @@ func TestWaitClientRejectsInvalidSignature(t *testing.T) {
 		Payload: []byte(`{"action":"opened"}`),
 	}}
 
-	assert.Error(t, streamEvents(client, "secret", clientModeWait))
+	assert.Error(t, streamEvents(client, "secret", clientModeWait, false, io.Discard))
 }
 
 func TestForwardClientRejectsInvalidSignatureBeforeForwarding(t *testing.T) {
@@ -117,7 +133,7 @@ func TestStreamEventsReturnsClientError(t *testing.T) {
 	expected := errors.New("done")
 	client := fakeEventClient{err: expected}
 
-	err := streamEvents(client, "secret", clientModeWait)
+	err := streamEvents(client, "secret", clientModeWait, false, io.Discard)
 	assert.True(t, errors.Is(err, expected))
 }
 
