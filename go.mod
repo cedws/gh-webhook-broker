@@ -7,7 +7,7 @@ require (
 	github.com/alecthomas/kong v1.15.0
 	github.com/cli/go-gh/v2 v2.13.0
 	github.com/coder/websocket v1.8.15
-	github.com/google/cel-go v0.28.1
+	github.com/google/cel-go v0.29.0
 	github.com/google/go-github/v89 v89.0.0
 	golang.org/x/sync v0.21.0
 )
