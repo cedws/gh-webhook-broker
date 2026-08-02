@@ -4,6 +4,7 @@ A daemon that subscribes to GitHub development webhooks and brokers events to lo
 
 > [!CAUTION]
 > GitHub development webhooks are intended for local development and testing. Do not rely on them for critical or production workloads.
+> GitHub allows only one person to use webhook forwarding at a time for each repository or organisation. Running another broker or `gh webhook forward` against the same scope will fail with a `Hook already exists` error.
 
 ## Overview
 
@@ -24,7 +25,8 @@ gh-webhook-broker forward --event=push --repo=cedws/gh-webhook-broker --url=http
 
 ## Prerequisites
 
-- GitHub CLI (`gh`) authenticated with `gh auth login`. The token needs `repo` scope (for repo webhooks) and `admin:org_hook` scope (for org webhooks).
+- A GitHub token provided through `GH_TOKEN` or `GITHUB_TOKEN`, or GitHub CLI (`gh`) authenticated with `gh auth login`.
+- The token needs the `repo` scope for repository webhooks and the `admin:org_hook` scope for organisation webhooks.
 
 ## Usage
 
